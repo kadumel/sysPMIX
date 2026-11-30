@@ -363,6 +363,23 @@ def _safe_ecommerce_redirect_path(url: str | None, default: str = '/ecommerce/no
     return default
 
 
+def _pedidos_visiveis(request):
+    """Pedidos que o usuário pode listar e abrir.
+
+    Comercial, gerente e administrador enxergam os pedidos do cliente ativo na
+    sessão (o pedido pode ter sido criado por outro usuário). Cliente da loja
+    enxerga só os pedidos da própria conta.
+    """
+    perfil = getattr(getattr(request.user, 'perfil_usuario', None), 'perfil', None)
+    pedidos = PedidoLoja.objects.select_related('cliente')
+    if perfil in PERFIS_PAINEL_BI_LOJA:
+        cliente_ctx = catalog.get_cliente_context(request)
+        if cliente_ctx:
+            return pedidos.filter(cliente=cliente_ctx)
+        return pedidos.none()
+    return pedidos.filter(user=request.user)
+
+
 def _pedidos_list_query(request, *, ordem=None, dir_param=None, data_ini=None, data_fim=None, status=None):
     params = {}
     for key, value in (
@@ -388,16 +405,7 @@ def _pedidos_list_sort_link(request, column, ordem_atual, dir_atual):
 
 @login_required
 def pedidos_list(request):
-    perfil = getattr(getattr(request.user, 'perfil_usuario', None), 'perfil', None)
-    cliente_ctx = catalog.get_cliente_context(request)
-    pedidos = PedidoLoja.objects.select_related('cliente')
-    if perfil in PERFIS_PAINEL_BI_LOJA:
-        if cliente_ctx:
-            pedidos = pedidos.filter(cliente=cliente_ctx)
-        else:
-            pedidos = PedidoLoja.objects.none()
-    else:
-        pedidos = pedidos.filter(user=request.user)
+    pedidos = _pedidos_visiveis(request)
 
     data_ini = (request.GET.get('data_ini') or '').strip()
     data_fim = (request.GET.get('data_fim') or '').strip()
@@ -472,9 +480,8 @@ def pedidos_list(request):
 @login_required
 def pedido_detail(request, pk: int):
     pedido = get_object_or_404(
-        PedidoLoja.objects.select_related('cliente').prefetch_related('itens'),
+        _pedidos_visiveis(request).prefetch_related('itens'),
         pk=pk,
-        user=request.user,
     )
     itens = []
     for it in pedido.itens.all():
@@ -498,9 +505,8 @@ def pedido_detail(request, pk: int):
 @require_POST
 def pedido_reenviar_carrinho(request, pk: int):
     pedido = get_object_or_404(
-        PedidoLoja.objects.prefetch_related('itens'),
+        _pedidos_visiveis(request).prefetch_related('itens'),
         pk=pk,
-        user=request.user,
     )
     if pedido.status != PedidoLoja.Status.REJEITADO:
         messages.warning(
