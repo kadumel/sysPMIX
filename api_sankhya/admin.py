@@ -2,7 +2,7 @@ from django.contrib import admin
 from .models import (
     Veiculo, Empresa, Cidade, Logradouro, Bairro, Vendedor, Cliente, Motorista,
     Preco, Produto, GrupoProduto, Pedido, ItemPedido, NotaFiscal, ItemNotaFiscal,
-    NotaCancelada, Contato,
+    NotaCancelada, Contato, UnidadeAlternativa,
 )
 
 
@@ -250,7 +250,7 @@ class MotoristaAdmin(admin.ModelAdmin):
 
 @admin.register(Preco)
 class PrecoAdmin(admin.ModelAdmin):
-    list_display = ('codigo_produto', 'codigo_tabela', 'codigo_local_estoque', 'valor', 'unidade', 'controle', 'updated_at')
+    list_display = ('codigo_produto', 'codigo_tabela', 'unidade', 'codigo_local_estoque', 'valor', 'controle', 'updated_at')
     list_filter = ('codigo_tabela', 'codigo_local_estoque', 'unidade', 'controle')
     search_fields = ('codigo_produto', 'codigo_tabela', 'codigo_local_estoque', 'controle', 'unidade')
     readonly_fields = ('created_at', 'updated_at')
@@ -258,10 +258,10 @@ class PrecoAdmin(admin.ModelAdmin):
     
     fieldsets = (
         ('Informações Básicas', {
-            'fields': ('codigo_produto', 'codigo_tabela', 'codigo_local_estoque')
+            'fields': ('codigo_produto', 'codigo_tabela', 'unidade', 'codigo_local_estoque')
         }),
         ('Preço', {
-            'fields': ('valor', 'unidade', 'controle')
+            'fields': ('valor', 'controle')
         }),
         ('Auditoria', {
             'fields': ('created_at', 'updated_at'),
@@ -442,6 +442,21 @@ class NotaCanceladaAdmin(admin.ModelAdmin):
     )
     list_filter = ("codigo_empresa",)
     search_fields = ("nunota", "numero_nota", "codigo_parceiro", "motivo_cancelamento")
+    readonly_fields = ("created_at", "updated_at")
+    list_per_page = 50
+
+
+@admin.register(UnidadeAlternativa)
+class UnidadeAlternativaAdmin(admin.ModelAdmin):
+    list_display = (
+        "codigo_produto",
+        "unidade",
+        "ativo",
+        "usar_unidade_alternativa",
+        "updated_at",
+    )
+    list_filter = ("ativo", "usar_unidade_alternativa")
+    search_fields = ("codigo_produto", "unidade")
     readonly_fields = ("created_at", "updated_at")
     list_per_page = 50
 

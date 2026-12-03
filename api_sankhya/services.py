@@ -396,15 +396,16 @@ def sync_precos() -> dict[str, int]:
                     tabela = _to_int(codtab)
                     if produto is None or tabela is None:
                         continue
+                    unidade = (_to_str(v.get("unidade"), 10) or "").upper()
                     defaults = {
                         "valor": _to_decimal(v.get("valor")) or Decimal("0"),
                         "controle": _to_str(v.get("controle"), 50),
-                        "unidade": _to_str(v.get("unidade"), 10),
+                        "codigo_local_estoque": _to_int(v.get("codigoLocalEstoque")) or 0,
                     }
                     _, created = Preco.objects.update_or_create(
                         codigo_produto=produto,
-                        codigo_local_estoque=_to_int(v.get("codigoLocalEstoque")) or 0,
                         codigo_tabela=tabela,
+                        unidade=unidade,
                         defaults=defaults,
                     )
                     result.total_processados += 1

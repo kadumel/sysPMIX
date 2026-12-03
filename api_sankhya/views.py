@@ -40,6 +40,7 @@ from .models import (
     Pedido,
     Preco,
     Produto,
+    UnidadeAlternativa,
     Veiculo,
 )
 
@@ -155,6 +156,14 @@ def _to_decimal(val):
         return Decimal(str(val))
     except (InvalidOperation, TypeError, ValueError):
         return None
+
+
+def _sn_to_bool(val, default=False):
+    if val is None or val == "":
+        return default
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().upper() in {"S", "1", "TRUE", "T", "Y", "SIM"}
 
 
 def _to_str(val, max_len=None):
@@ -1067,14 +1076,15 @@ def getPrecos(codigo_tabela: int | None = None):
                 codigo_tabela = _to_int(codtab)
                 if codigo_produto is None or codigo_tabela is None:
                     continue
+                unidade = (_to_str(v.get("unidade"), 10) or "").upper()
                 _, created = Preco.objects.update_or_create(
                     codigo_produto=codigo_produto,
-                    codigo_local_estoque=_to_int(v.get("codigoLocalEstoque")) or 0,
                     codigo_tabela=codigo_tabela,
+                    unidade=unidade,
                     defaults={
                         "valor": _to_decimal(v.get("valor")) or Decimal("0"),
                         "controle": _to_str(v.get("controle"), 50),
-                        "unidade": _to_str(v.get("unidade"), 10),
+                        "codigo_local_estoque": _to_int(v.get("codigoLocalEstoque")) or 0,
                     },
                 )
                 out["total_processados"] += 1
@@ -1656,6 +1666,102 @@ def getNotasCanceladas():
     return out
 
 
+UNIDADES_ALTERNATIVAS_PAGE_SIZE = 100000
+SQL_UNIDADES_ALTERNATIVAS = (
+    "SELECT codprod, codvol unidade, ativo, ad_usarunidadealter "
+    "FROM TGFVOA V "
+    "WHERE ativo = 'S' AND ad_usarunidadealter = 'S'"
+)
+
+
+def getUnidadesAlternativas():
+    """
+    Importa unidades alternativas (TGFVOA) via DbExplorerSP.executeQuery.
+    A consulta já filtra ativo e AD_USARUNIDADEALTER. A carga é completa:
+    registros que deixam de vir na consulta são removidos localmente.
+    """
+    headers = getToken()
+    headers["Content-Type"] = "application/json"
+    out = {
+        "total_processados": 0,
+        "total_inseridos": 0,
+        "total_atualizados": 0,
+        "total_excluidos": 0,
+    }
+    url = _sankhya_gateway_url(SANKHYA_DB_EXPLORER_SERVICE)
+    print("Unidades alternativas — carga completa (TGFVOA).")
+    inicio = dj_timezone.now()
+
+    recebidos = 0
+    page = 0
+    has_more = True
+    while has_more:
+        body = {
+            "serviceName": SANKHYA_DB_EXPLORER_SERVICE,
+            "requestBody": {
+                "sql": SQL_UNIDADES_ALTERNATIVAS,
+                "offsetPage": page,
+                "pageSize": UNIDADES_ALTERNATIVAS_PAGE_SIZE,
+            },
+        }
+        resp, headers = _request_with_token_retry("POST", url, headers, json=body, timeout=360)
+        resp.raise_for_status()
+        data = resp.json()
+        status = str(data.get("status", "")).strip().lower()
+        if status not in {"", "1", "true", "s"}:
+            mensagem = data.get("statusMessage") or data.get("mensagem") or data
+            raise RuntimeError(f"DbExplorer unidades alternativas retornou status inválido: {mensagem}")
+
+        response_body = data.get("responseBody") or {}
+        if isinstance(response_body.get("query"), dict) and not response_body.get("rows"):
+            response_body = response_body["query"]
+        records = _db_explorer_rows_to_dicts(response_body)
+        recebidos += len(records)
+        print(f"Unidades alternativas page={page} api={len(records)}")
+        for row in records:
+            codigo_produto = _to_int(row.get("CODPROD"))
+            unidade = _to_str(row.get("UNIDADE") or row.get("CODVOL"), 10)
+            if codigo_produto is None or not unidade:
+                continue
+            unidade = unidade.upper()
+            defaults = {
+                "ativo": _sn_to_bool(row.get("ATIVO"), default=True),
+                "usar_unidade_alternativa": _sn_to_bool(
+                    row.get("AD_USARUNIDADEALTER"), default=True
+                ),
+            }
+            _, created = UnidadeAlternativa.objects.update_or_create(
+                codigo_produto=codigo_produto,
+                unidade=unidade,
+                defaults=defaults,
+            )
+            out["total_processados"] += 1
+            if created:
+                out["total_inseridos"] += 1
+            else:
+                out["total_atualizados"] += 1
+
+        has_more_raw = response_body.get("hasMoreResult")
+        if has_more_raw is not None:
+            has_more = str(has_more_raw).strip().lower() in {"1", "true", "s"}
+        else:
+            has_more = len(records) >= UNIDADES_ALTERNATIVAS_PAGE_SIZE
+        page += 1
+
+    if recebidos and out["total_processados"] == 0:
+        raise RuntimeError(
+            "Unidades alternativas: a consulta retornou linhas, mas nenhuma chave CODPROD/UNIDADE foi reconhecida."
+        )
+
+    excluidos, _ = UnidadeAlternativa.objects.filter(updated_at__lt=inicio).delete()
+    if excluidos:
+        out["total_excluidos"] = excluidos
+        print(f"Unidades alternativas — excluídas localmente (fora da consulta): {excluidos}")
+
+    print(f"\nUnidades alternativas — fim: {out}")
+    return out
+
+
 def getContatos():
     headers = getToken()
     headers["Content-Type"] = "application/json"
@@ -1953,6 +2059,11 @@ INTEGRACOES = {
     "clientes": {"nome": "Clientes", "model": Cliente, "runner": getClientes},
     "precos": {"nome": "Preços", "model": Preco, "runner": getPrecos},
     "produtos": {"nome": "Produtos", "model": Produto, "runner": getProdutos},
+    "unidades_alternativas": {
+        "nome": "Unidades Alternativas",
+        "model": UnidadeAlternativa,
+        "runner": getUnidadesAlternativas,
+    },
     "grupos_produto": {"nome": "Grupos de Produto", "model": GrupoProduto, "runner": getGruposProduto},
     "pedidos": {"nome": "Pedidos", "model": Pedido, "runner": getPedidosJson},
     "notas_fiscais": {"nome": "Notas Fiscais", "model": NotaFiscal, "runner": getNotasFiscais},

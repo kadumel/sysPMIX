@@ -7,7 +7,7 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Sum
 from django.utils import timezone
 
-from api_sankhya.models import Preco, Produto
+from api_sankhya.models import Produto
 
 from . import catalog
 from .cart_session import clear_cart, get_cart
@@ -82,17 +82,15 @@ def finalizar_pedido_loja(
             qty = Decimal('0')
         if qty <= 0:
             continue
-        preco = (
-            Preco.objects.filter(codigo_produto=p.codigo_produto, codigo_tabela=codtab)
-            .order_by('codigo_local_estoque')
-            .first()
+        preco_valor = catalog.map_precos_por_codtab([p.codigo_produto], codtab).get(
+            p.codigo_produto
         )
-        if not preco or not preco.valor or preco.valor <= 0:
+        if not preco_valor or preco_valor <= 0:
             return (
                 None,
                 f'Produto "{nome}" sem preço válido na tabela {codtab}. Atualize os preços antes de finalizar.',
             )
-        valor_unitario = preco.valor
+        valor_unitario = preco_valor
         valor_total = (valor_unitario * qty).quantize(Decimal('0.01'))
         linhas_validas.append(
             {
@@ -178,15 +176,13 @@ def adicionar_produto_analise_ao_pedido(
         return None, f'O produto "{nome}" não está disponível para pedido.'
 
     nome = (produto.nome or item_analise.nome_produto or '').strip() or f'Cód. {codigo_produto}'
-    preco = (
-        Preco.objects.filter(codigo_produto=codigo_produto, codigo_tabela=pedido.codtab)
-        .order_by('codigo_local_estoque')
-        .first()
+    preco_valor = catalog.map_precos_por_codtab([codigo_produto], pedido.codtab).get(
+        codigo_produto
     )
-    if not preco or not preco.valor or preco.valor <= 0:
+    if not preco_valor or preco_valor <= 0:
         return None, f'Produto "{nome}" sem preço válido na tabela {pedido.codtab}.'
 
-    valor_unitario = preco.valor
+    valor_unitario = preco_valor
     with transaction.atomic():
         existente = (
             pedido.itens.select_for_update().filter(codigo_produto=codigo_produto).first()

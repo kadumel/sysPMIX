@@ -81,6 +81,33 @@
     </div>
 </div>
 
+<div class="modal fade" id="modalPrecosTabela" tabindex="-1" aria-labelledby="modalPrecosTabelaLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="modalPrecosTabelaLabel">Atualizar preços</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="text-muted small mb-3">
+                    Informe o código da tabela de preço. Use <strong>9999</strong> para atualizar todas as tabelas.
+                </p>
+                <div class="mb-0">
+                    <label for="precosCodigoTabela" class="form-label">Código da tabela</label>
+                    <input type="number" class="form-control" id="precosCodigoTabela" min="1" step="1" value="9999">
+                    <div class="invalid-feedback">Informe um código numérico.</div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-primary" id="btnConfirmarPrecosSync">
+                    <i class="bi bi-arrow-repeat me-1"></i>Iniciar atualização
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="modal fade" id="modalClientesDtalter" tabindex="-1" aria-labelledby="modalClientesDtalterLabel" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -388,31 +415,10 @@
     const chave = form.getAttribute('data-chave');
     const cell = document.querySelector('.integracao-status[data-chave="' + chave + '"]');
     const btn = form.querySelector('button[type="submit"]');
-    var codigoTabela = null;
-    if (chave === 'precos') {
-      var entrada = window.prompt(
-        'Informe o código da tabela de preço.\nUse 9999 para atualizar todas as tabelas.',
-        '9999'
-      );
-      if (entrada === null) return;
-      entrada = String(entrada).trim();
-      if (!entrada) {
-        setCellDone(chave, false, 'Informe um código');
-        return;
-      }
-      if (!/^\d+$/.test(entrada)) {
-        setCellDone(chave, false, 'Código inválido');
-        return;
-      }
-      codigoTabela = entrada;
-    }
     btn.disabled = true;
     setCellProcessing(chave);
 
     const fd = new FormData(form);
-    if (codigoTabela !== null) {
-      fd.append('codigo_tabela', codigoTabela);
-    }
     if (extraFields) {
       Object.keys(extraFields).forEach(function (key) {
         fd.append(key, extraFields[key]);
@@ -487,6 +493,45 @@
         document.getElementById('status-todas').innerHTML =
           '<span class="text-danger small">Erro ao enviar</span>';
       });
+  }
+
+  var modalPrecosEl = document.getElementById('modalPrecosTabela');
+  var modalPrecos = modalPrecosEl ? new bootstrap.Modal(modalPrecosEl) : null;
+  var formPrecosPendente = null;
+
+  function abrirModalPrecos(form) {
+    formPrecosPendente = form;
+    var inp = document.getElementById('precosCodigoTabela');
+    if (inp) {
+      inp.value = '9999';
+      inp.classList.remove('is-invalid');
+    }
+    if (modalPrecos) modalPrecos.show();
+  }
+
+  var btnConfirmarPrecos = document.getElementById('btnConfirmarPrecosSync');
+  var inpPrecosTabela = document.getElementById('precosCodigoTabela');
+  if (inpPrecosTabela) {
+    inpPrecosTabela.addEventListener('input', function () {
+      inpPrecosTabela.classList.remove('is-invalid');
+    });
+  }
+  if (btnConfirmarPrecos) {
+    btnConfirmarPrecos.addEventListener('click', function () {
+      if (!formPrecosPendente) return;
+      var entrada = inpPrecosTabela ? String(inpPrecosTabela.value || '').trim() : '';
+      if (!entrada || !/^\d+$/.test(entrada)) {
+        if (inpPrecosTabela) {
+          inpPrecosTabela.classList.add('is-invalid');
+          inpPrecosTabela.focus();
+        }
+        return;
+      }
+      if (inpPrecosTabela) inpPrecosTabela.classList.remove('is-invalid');
+      if (modalPrecos) modalPrecos.hide();
+      submitIntegracao(formPrecosPendente, { codigo_tabela: entrada });
+      formPrecosPendente = null;
+    });
   }
 
   var modalClientesEl = document.getElementById('modalClientesDtalter');
@@ -625,6 +670,10 @@
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       const chave = form.getAttribute('data-chave');
+      if (chave === 'precos') {
+        abrirModalPrecos(form);
+        return;
+      }
       if (chave === 'clientes') {
         abrirModalClientes(form);
         return;

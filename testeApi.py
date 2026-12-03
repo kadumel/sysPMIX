@@ -1426,12 +1426,13 @@ def getPrecos():
                 # Mantém apenas campos com valores válidos
                 dados_preco = {k: v for k, v in dados_preco.items() if v is not None}
                 
-                # Faz merge: atualiza se existir, cria se não existir
-                # Usa a combinação única de codigo_produto, codigo_local_estoque e codigo_tabela
+                # Atualiza se produto, tabela e unidade coincidirem; insere se a unidade for outra.
+                unidade_preco = (dados_preco.get('unidade') or '').upper()
+                dados_preco['unidade'] = unidade_preco
                 preco, created = Preco.objects.update_or_create(
                     codigo_produto=codigo_produto,
-                    codigo_local_estoque=codigo_local_estoque,
                     codigo_tabela=codigo_tabela,
+                    unidade=unidade_preco,
                     defaults=dados_preco
                 )
                 
