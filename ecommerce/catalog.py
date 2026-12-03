@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from django.db.models import Exists, OuterRef, Prefetch, Q, QuerySet, Subquery
 
-from api_sankhya.models import Cliente, GrupoProduto, Preco, Produto
+from api_sankhya.models import Cliente, GrupoProduto, Preco, Produto, UnidadeAlternativa
 from controleBI.models import PERFIS_PAINEL_BI_LOJA, PerfilUsuario, UsuarioClienteSankhya
 from ecommerce.models import ProdutoImagem
 
@@ -188,21 +188,48 @@ def ancestrais(grupo: GrupoProduto, by_id: dict) -> list[GrupoProduto]:
     return list(reversed(chain))
 
 
-def _preco_positivo_na_tabela_exists(codtab: int):
-    return Preco.objects.filter(
+def _unidade_txt(valor) -> str:
+    return (valor or '').strip().upper()
+
+
+def _preco_da_unidade_de_venda(codtab: int):
+    """
+    Preço > 0 da unidade de venda do produto.
+    Se houver unidade alternativa, só vale o preço dessa unidade.
+    Sem alternativa, vale o preço da unidade do cadastro (volume).
+    """
+    preco_base = Preco.objects.filter(
         codigo_produto=OuterRef('codigo_produto'),
         codigo_tabela=codtab,
         valor__gt=0,
     )
+    alternativa_desta_unidade = UnidadeAlternativa.objects.filter(
+        codigo_produto=OuterRef('codigo_produto'),
+        unidade=OuterRef('unidade'),
+        ativo=True,
+        usar_unidade_alternativa=True,
+    )
+    tem_alternativa = UnidadeAlternativa.objects.filter(
+        codigo_produto=OuterRef('codigo_produto'),
+        ativo=True,
+        usar_unidade_alternativa=True,
+    )
+    preco_alternativa = preco_base.filter(Exists(alternativa_desta_unidade))
+    preco_cadastro = preco_base.filter(unidade=OuterRef('volume'))
+    return preco_alternativa, preco_cadastro, tem_alternativa
 
 
 def aplicar_filtro_preco_tabela_cliente(
     qs: QuerySet[Produto], codtab: int | None
 ) -> QuerySet[Produto]:
-    """Restringe a produtos com preço > 0 na tabela (CODTAB) do cliente."""
+    """Restringe a produtos com preço > 0 na unidade de venda, dentro da tabela do cliente."""
     if not codtab:
         return qs.none()
-    return qs.filter(Exists(_preco_positivo_na_tabela_exists(codtab)))
+    preco_alternativa, preco_cadastro, tem_alternativa = _preco_da_unidade_de_venda(codtab)
+    return qs.filter(
+        Q(Exists(preco_alternativa))
+        | (Q(Exists(preco_cadastro)) & ~Q(Exists(tem_alternativa)))
+    )
 
 
 def codigos_grupo_com_produtos_precificados(
@@ -687,24 +714,97 @@ def get_cliente_context(request):
     return Cliente.objects.filter(id=cliente_id).first()
 
 
+def unidades_venda_por_produto(
+    codigos_produto: list[int], codtab: int | None
+) -> dict[int, str]:
+    """
+    Unidade usada na loja: a da tabela de unidades alternativas, se o produto
+    estiver nela; caso contrário, a unidade do cadastro (volume).
+    """
+    codigos: list[int] = []
+    for codigo in codigos_produto:
+        try:
+            codigos.append(int(codigo))
+        except (TypeError, ValueError):
+            continue
+    if not codigos:
+        return {}
+
+    alternativas: dict[int, list[str]] = {}
+    for codigo, unidade in (
+        UnidadeAlternativa.objects.filter(
+            codigo_produto__in=codigos,
+            ativo=True,
+            usar_unidade_alternativa=True,
+        )
+        .order_by()
+        .values_list('codigo_produto', 'unidade')
+    ):
+        unidade = _unidade_txt(unidade)
+        if not unidade:
+            continue
+        alternativas.setdefault(int(codigo), [])
+        if unidade not in alternativas[int(codigo)]:
+            alternativas[int(codigo)].append(unidade)
+    for unidades in alternativas.values():
+        unidades.sort()
+
+    volumes = {
+        int(codigo): _unidade_txt(volume)
+        for codigo, volume in Produto.objects.filter(codigo_produto__in=codigos)
+        .order_by()
+        .values_list('codigo_produto', 'volume')
+    }
+
+    com_preco: set[tuple[int, str]] = set()
+    if codtab:
+        for codigo, unidade in (
+            Preco.objects.filter(
+                codigo_tabela=codtab,
+                codigo_produto__in=codigos,
+                valor__gt=0,
+            )
+            .order_by()
+            .values_list('codigo_produto', 'unidade')
+        ):
+            com_preco.add((int(codigo), _unidade_txt(unidade)))
+
+    out: dict[int, str] = {}
+    for codigo in codigos:
+        alts = alternativas.get(codigo) or []
+        if alts:
+            precificadas = [unidade for unidade in alts if (codigo, unidade) in com_preco]
+            out[codigo] = precificadas[0] if precificadas else alts[0]
+            continue
+        volume = volumes.get(codigo, '')
+        if volume:
+            out[codigo] = volume
+    return out
+
+
 def map_precos_por_codtab(codigos_produto: list[int], codtab: int | None) -> dict[int, Decimal]:
     if not codtab or not codigos_produto:
+        return {}
+    unidades = unidades_venda_por_produto(codigos_produto, codtab)
+    if not unidades:
         return {}
     precos = (
         Preco.objects.filter(
             codigo_tabela=codtab,
-            codigo_produto__in=codigos_produto,
+            codigo_produto__in=unidades.keys(),
             valor__gt=0,
         )
-        .order_by('codigo_produto', 'codigo_local_estoque')
-        .values('codigo_produto', 'valor')
+        .order_by('codigo_produto', 'codigo_local_estoque', 'unidade')
+        .values('codigo_produto', 'unidade', 'valor')
     )
     out: dict[int, Decimal] = {}
     for row in precos:
         codigo = int(row['codigo_produto'])
-        # Mantém o primeiro preço por produto (menor local_estoque).
-        if codigo not in out:
-            out[codigo] = row['valor']
+        if codigo in out:
+            continue
+        if _unidade_txt(row['unidade']) != unidades.get(codigo):
+            continue
+        out[codigo] = row['valor']
     return out
 
 

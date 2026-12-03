@@ -331,7 +331,7 @@ class Preco(models.Model):
     codigo_produto = models.IntegerField(verbose_name="Código do Produto")
     codigo_local_estoque = models.IntegerField(default=0, verbose_name="Código Local Estoque")
     controle = models.CharField(max_length=50, null=True, blank=True, verbose_name="Controle")
-    unidade = models.CharField(max_length=10, null=True, blank=True, verbose_name="Unidade")
+    unidade = models.CharField(max_length=10, blank=True, default="", verbose_name="Unidade")
     codigo_tabela = models.IntegerField(verbose_name="Código da Tabela")
     valor = models.DecimalField(max_digits=15, decimal_places=2, verbose_name="Valor")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Data de Criação")
@@ -340,9 +340,9 @@ class Preco(models.Model):
     class Meta:
         verbose_name = 'Preço Sankhya'
         verbose_name_plural = 'Preços Sankhya'
-        ordering = ['codigo_produto', 'codigo_tabela', 'codigo_local_estoque']
+        ordering = ['codigo_produto', 'codigo_tabela', 'unidade', 'codigo_local_estoque']
         db_table = 'sankhya_preco'
-        unique_together = [['codigo_produto', 'codigo_local_estoque', 'codigo_tabela']]
+        unique_together = [['codigo_produto', 'codigo_tabela', 'unidade']]
         indexes = [
             models.Index(fields=['codigo_produto']),
             models.Index(fields=['codigo_tabela']),
@@ -892,6 +892,37 @@ class NotaCancelada(models.Model):
 
     def __str__(self):
         return f"Canc. NF {self.numero_nota or '?'} (NUNOTA {self.nunota})"
+
+
+class UnidadeAlternativa(models.Model):
+    """
+    Unidades alternativas do produto no Sankhya (TGFVOA),
+    apenas as marcadas como ativas e para uso (AD_USARUNIDADEALTER).
+    Chave natural: CODPROD + CODVOL.
+    """
+    codigo_produto = models.IntegerField(verbose_name="Código do Produto (CODPROD)")
+    unidade = models.CharField(max_length=10, verbose_name="Unidade (CODVOL)")
+    ativo = models.BooleanField(default=True, verbose_name="Ativo")
+    usar_unidade_alternativa = models.BooleanField(
+        default=True,
+        verbose_name="Usar unidade alternativa (AD_USARUNIDADEALTER)",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Data de Criação")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Data de Atualização")
+
+    class Meta:
+        verbose_name = "Unidade Alternativa Sankhya"
+        verbose_name_plural = "Unidades Alternativas Sankhya"
+        ordering = ["codigo_produto", "unidade"]
+        db_table = "sankhya_unidade_alternativa"
+        unique_together = [["codigo_produto", "unidade"]]
+        indexes = [
+            models.Index(fields=["codigo_produto"]),
+            models.Index(fields=["unidade"]),
+        ]
+
+    def __str__(self):
+        return f"Produto {self.codigo_produto} — {self.unidade}"
 
 
 
